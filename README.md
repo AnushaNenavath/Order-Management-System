@@ -80,6 +80,40 @@ An ordered order can also be cancelled.
 
 
 
+\## Project Screenshots
+
+
+
+\### Dashboard
+
+!\[Dashboard](docs/screenshots/dashboard.png)
+
+
+
+\### Products
+
+!\[Products](docs/screenshots/products.png)
+
+
+
+\### Inventory
+
+!\[Inventory](docs/screenshots/Inventory.png)
+
+
+
+\### Orders
+
+!\[Orders](docs/screenshots/Orders.png)
+
+
+
+\### Reports
+
+!\[Reports](docs/screenshots/Reports.png)
+
+
+
 \## Author
 
 
