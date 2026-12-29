@@ -1,6 +1,8 @@
 package com.flm.management;
 
 import java.util.List;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import com.flm.dto.ProductResponseDto;
@@ -53,6 +55,24 @@ public class ManagementController {
     }
     
    
+    @GetMapping("/orders/page")
+    public OrderPage orderPage(
+            @RequestParam(name = "status", required = false) String status,
+            @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "size", defaultValue = "10") int size) {
+        return service.orderPage(status, search, page, size);
+    }
+
+    @GetMapping("/reports")
+    public Dashboard reports(
+            @RequestParam(name = "from", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(name = "to", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return service.reports(from, to);
+    }
+
     @PostMapping("/orders")
     public OrderView placeOrder(@RequestBody OrderInput input) { 
     	return service.place(input);

@@ -6,6 +6,10 @@ const pages = ["dashboard","products","inventory","customers","orders","reports"
 let active = "dashboard";
 let generation = 0;
 let orderStatus = "";
+let orderSearch = "";
+let orderPageIndex = 0;
+let reportFrom = "";
+let reportTo = "";
 const ns = "http://www.w3.org/2000/svg";
 function icon(name) {
   const svg = document.createElementNS(ns,"svg"), use = document.createElementNS(ns,"use");
@@ -159,7 +163,8 @@ async function dashboard() {
   const area=el("div",undefined,"chart-area"), labels=el("div",undefined,"chart-labels");
   const max=Math.max(1,...months.map(m=>m.orders));
   for(const month of months) {
-    const column=el("div",undefined,"chart-column"), bar=el("span");
+    const column=el("div",undefined,"chart-column"), bar=el("div",undefined,"chart-bar");
+    bar.append(el("span",String(month.orders),"chart-value"));
     bar.style.height=(month.orders/max*88)+"%";
     bar.title=month.month+": "+month.orders+" orders";
     column.append(bar);area.append(column);labels.append(el("span",month.month));
@@ -199,7 +204,11 @@ async function dashboard() {
   stockCopy.append(el("h2","Low stock"),el("p","Products with 5 or fewer units","subtext"));
   stockHead.append(stockCopy,button("Inventory",()=>location.hash="inventory"));stock.append(stockHead);
   const low=products.filter(p=>p.stock<=5).sort((a,b)=>a.stock-b.stock).slice(0,5);
-  stock.append(table(["Product","Stock"],low.map(p=>[p.productName,tag(p.stock+" left","low")])));
+  if (low.length) {
+    stock.append(table(["Product","Stock"],low.map(p=>[p.productName,tag(p.stock+" left","low")])));
+  } else {
+    stock.append(el("p","No low-stock products.","empty"));
+  }
   const upper=el("div",undefined,"dashboard-grid"), lower=el("div",undefined,"dashboard-grid");
   upper.append(chart,status);lower.append(recent,stock);
   return [heading("Dashboard","Track orders, sales and inventory.",button("Create order",orderForm,"primary")),
@@ -304,39 +313,98 @@ function orderDetails(o) {
   const close=el("button","Done","primary");close.type="submit";form.replaceChildren(detail,close);dialog.showModal();
 }
 async function orderPage() {
-  const query=orderStatus ? "?status="+encodeURIComponent(orderStatus) : "";
-  const list=await api("/manage/orders"+query), p=panel("Order history");
-  const label=el("label","Filter by status");
-  label.className="filter";
-  const select=el("select");
+  const p=panel("Order history");
+  const filters=el("div",undefined,"list-controls");
+  const label=el("label","Filter by status"), select=el("select");
   for(const status of ["","Ordered","Shipped","Delivered","Cancelled"]) {
     const option=el("option",status || "All orders");
     option.value=status; select.append(option);
   }
   select.value=orderStatus;
-  select.addEventListener("change",()=>{orderStatus=select.value;navigate();});
-  label.append(select); p.append(label);
-  const rows=list.map(o=>{
-    const controls=[button("Details",()=>orderDetails(o))];
-    const next=o.status==="Ordered"?["Shipped","Cancelled"]:o.status==="Shipped"?["Delivered"]:[];
-    for(const status of next) controls.push(button(status==="Cancelled"?"Cancel":status,async()=>{
-      if(status==="Cancelled"&&!confirm("Cancel order #"+o.orderId+" and restore stock?")) return;
-      try {await api("/manage/orders/"+o.orderId+"/status","PATCH",{status});await reload("Order updated.");}
-      catch(e){notify(e.message,true);}
-    },status==="Cancelled"?"danger":"secondary"));
-    return [o.orderId,o.customerName,o.createdAt?new Date(o.createdAt).toLocaleDateString():"—",
-      tag(o.status,o.status),money(o.totalAmount),actions(...controls)];
+  label.append(select);
+  const searchLabel=el("label","Search order ID or customer");
+  const search=el("input");
+  search.type="search"; search.value=orderSearch; search.placeholder="Enter an ID or name";
+  searchLabel.append(search); filters.append(label,searchLabel);
+  const results=el("div"), paging=el("div",undefined,"pagination");
+  p.append(filters,results,paging);
+  let requestNumber=0, timer;
+  async function load() {
+    const current=++requestNumber;
+    const params=new URLSearchParams({page:String(orderPageIndex),size:"10"});
+    if(orderStatus) params.set("status",orderStatus);
+    if(orderSearch) params.set("search",orderSearch);
+    results.replaceChildren(el("p","Loading orders…","muted"));
+    paging.replaceChildren();
+    try {
+      const data=await api("/manage/orders/page?"+params);
+      if(current!==requestNumber) return;
+      const rows=data.items.map(o=>{
+        const controls=[button("Details",()=>orderDetails(o))];
+        const next=o.status==="Ordered"?["Shipped","Cancelled"]:o.status==="Shipped"?["Delivered"]:[];
+        for(const status of next) controls.push(button(status==="Cancelled"?"Cancel":status,async()=>{
+          if(status==="Cancelled"&&!confirm("Cancel order #"+o.orderId+" and restore stock?")) return;
+          try {await api("/manage/orders/"+o.orderId+"/status","PATCH",{status});await reload("Order updated.");}
+          catch(e){notify(e.message,true);}
+        },status==="Cancelled"?"danger":"secondary"));
+        return [o.orderId,o.customerName,o.createdAt?new Date(o.createdAt).toLocaleDateString():"—",
+          tag(o.status,o.status),money(o.totalAmount),actions(...controls)];
+      });
+      results.replaceChildren(table(["ID","Customer","Date","Status","Total","Actions"],rows));
+      const previous=button("Previous",()=>{orderPageIndex--;load();});
+      const next=button("Next",()=>{orderPageIndex++;load();});
+      previous.disabled=data.page===0;
+      next.disabled=data.page+1>=data.totalPages;
+      paging.replaceChildren(previous,el("span",data.totalElements
+        ? "Page "+(data.page+1)+" of "+data.totalPages+" · "+data.totalElements+" orders"
+        : "0 orders","muted"),next);
+    } catch(e) {
+      if(current===requestNumber) results.replaceChildren(el("p",e.message,"form-error"),button("Retry",load));
+    }
+  }
+  select.addEventListener("change",()=>{
+    clearTimeout(timer); orderStatus=select.value; orderPageIndex=0; load();
   });
-  p.append(table(["ID","Customer","Date","Status","Total","Actions"],rows));
+  search.addEventListener("input",()=>{
+    orderSearch=search.value.trim(); orderPageIndex=0; ++requestNumber;
+    clearTimeout(timer); timer=setTimeout(load,300);
+  });
+  await load();
   return [heading("Orders","Place orders and update their status.",button("Create order",orderForm,"primary")),p];
 }
+
+function downloadMonthlyCsv(months) {
+  const lines=["Month,Orders,Order value (INR)",
+    ...months.map(m=>[m.month,m.orders,Number(m.value).toFixed(2)].join(","))];
+  const url=URL.createObjectURL(new Blob([lines.join("\r\n")],{type:"text/csv;charset=utf-8"}));
+  const link=el("a"); link.href=url; link.download="monthly-order-report.csv";
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 async function reports() {
-  const d=await api("/manage/dashboard"), p=panel("Monthly order summary");
+  const params=new URLSearchParams();
+  if(reportFrom) params.set("from",reportFrom);
+  if(reportTo) params.set("to",reportTo);
+  const d=await api("/manage/reports"+(params.size?"?"+params:""));
+  const filter=panel("Report dates"), controls=el("div",undefined,"list-controls");
+  const from=field("From","from","date",reportFrom), to=field("To","to","date",reportTo);
+  const apply=button("Apply dates",()=>{
+    const a=from.querySelector("input").value, b=to.querySelector("input").value;
+    if(a && b && a>b){notify("The start date must be on or before the end date.",true);return;}
+    reportFrom=a; reportTo=b; notify(""); navigate();
+  },"primary");
+  const reset=button("Clear dates",()=>{reportFrom="";reportTo="";notify("");navigate();});
+  controls.append(from,to,apply,reset);filter.append(controls,el("p","Dates use India time (Asia/Kolkata).","subtext"));
+  const p=panel("Monthly order summary");
+  const exportButton=button("Download CSV",()=>downloadMonthlyCsv(d.months));
+  exportButton.disabled=!d.months.length;
   p.append(el("p","Cancelled orders and older orders without a recorded date are excluded from monthly totals.","muted"),
-    table(["Month","Orders","Order value"],d.months.map(m=>[m.month,m.orders,money(m.value)])));
+    table(["Month","Orders","Order value"],d.months.map(m=>[m.month,m.orders,money(m.value)])),exportButton);
   const status=panel("Orders by status");status.append(bars(Object.entries(d.statuses)));
   return [heading("Reports","Review order value and delivered sales."),
-    metrics([["Active order value",money(d.orderValue)],["Delivered sales",money(d.deliveredSales)],["Orders",d.orders],["Low stock",d.lowStock]]),p,status];
+    metrics([["Active order value",money(d.orderValue)],["Delivered sales",money(d.deliveredSales)],["Orders",d.orders],["Low stock",d.lowStock]]),
+    filter,p,status];
 }
 const views={dashboard,products:()=>productPage(),inventory:()=>productPage(true),customers,orders:orderPage,reports};
 window.addEventListener("hashchange",()=>{notify("");navigate();});

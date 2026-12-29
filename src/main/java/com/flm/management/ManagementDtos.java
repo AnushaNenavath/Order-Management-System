@@ -16,6 +16,8 @@ public final class ManagementDtos {
                            int quantity, double unitPrice, double amount) {}
     public record OrderView(long orderId, Long customerId, String customerName, String status,
                             Instant createdAt, double totalAmount, List<LineView> items) {}
+    public record OrderPage(List<OrderView> items, int page, int size,
+                            long totalElements, int totalPages) {}
     public record MonthView(String month, long orders, double value) {}
     public record Dashboard(long products, long customers, long orders, long lowStock,
                             double orderValue, double deliveredSales, Map<String, Long> statuses,

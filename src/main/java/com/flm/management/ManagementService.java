@@ -1,6 +1,11 @@
 package com.flm.management;
 
 import java.time.ZoneId;
+import java.time.LocalDate;
+import java.time.Instant;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import com.flm.dao.OrderSpecifications;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -58,12 +63,20 @@ public class ManagementService {
             throw bad("Enter a name, positive price, discount from 0 to 100, and nonnegative stock.");
         }
 
+        String name = input.productName().trim();
+        boolean duplicate = id == null
+                ? products.existsByProductNameIgnoreCase(name)
+                : products.existsByProductNameIgnoreCaseAndProductIdNot(name, id);
+        if (duplicate) {
+            throw new com.flm.exceptions.ProductNameConflictException();
+        }
+
         Product product = id == null
                 ? new Product()
                 : products.findLocked(id)
                     .orElseThrow(() -> missing("Product not found."));
 
-        product.setProductName(input.productName().trim());
+        product.setProductName(name);
         product.setPrice(input.price());
         product.setDiscount(input.discount());
         product.setStock(input.stock());
@@ -181,12 +194,44 @@ public class ManagementService {
                 .toList();
     }
 
+    private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Kolkata");
+
+    @Transactional(readOnly = true)
+    public OrderPage orderPage(String status, String search, int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw bad("Page must be nonnegative and size must be between 1 and 100.");
+        }
+        Page<OrderView> result = orders.findAll(
+                OrderSpecifications.matching(status, search, null, null),
+                PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "orderId")))
+                .map(this::orderView);
+        return new OrderPage(result.getContent(), result.getNumber(), result.getSize(),
+                result.getTotalElements(), result.getTotalPages());
+    }
+
+    @Transactional(readOnly = true)
+    public Dashboard reports(LocalDate from, LocalDate to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw bad("The start date must be on or before the end date.");
+        }
+        if (LocalDate.MAX.equals(to)) throw bad("End date is too large.");
+        Instant start = from == null ? null : from.atStartOfDay(REPORT_ZONE).toInstant();
+        Instant end = to == null ? null : to.plusDays(1).atStartOfDay(REPORT_ZONE).toInstant();
+        if (start == null && end == null) return dashboard();
+        List<OrderView> filtered = orders.findAll(
+                OrderSpecifications.matching(null, null, start, end),
+                Sort.by(Sort.Direction.DESC, "orderId"))
+                .stream().map(this::orderView).toList();
+        return summarize(filtered);
+    }
+
     @Transactional(readOnly = true)
     public Dashboard dashboard() {
+        return summarize(orders(null));
+    }
 
+    private Dashboard summarize(List<OrderView> orderList) {
         List<Product> productList = products.findAll();
-
-        List<OrderView> orderList = orders(null);
 
         Map<String, Long> statuses = new LinkedHashMap<>();
 
@@ -217,7 +262,7 @@ public class ManagementService {
 
                     YearMonth month = YearMonth.from(
                             order.createdAt().atZone(
-                                    ZoneId.systemDefault()));
+                                    REPORT_ZONE));
 
                     double[] bucket = months.computeIfAbsent(
                             month, key -> new double[2]);

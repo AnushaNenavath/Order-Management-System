@@ -21,6 +21,10 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 	Optional<Product> findLocked(@Param("id") long id);
 	
 	List<Product> findByProductNameContaining(String productName);
+
+    boolean existsByProductNameIgnoreCase(String productName);
+
+    boolean existsByProductNameIgnoreCaseAndProductIdNot(String productName, long productId);
 	
 	@Query("update Product p set p.stock=:stock where p.productId=:productId")
 	@Modifying
